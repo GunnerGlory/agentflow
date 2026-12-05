@@ -1,0 +1,15 @@
+# Requires the Prometheus Operator (kube-prometheus-stack).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: agentflow
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: agentflow}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+    - port: metrics
+      path: /metrics
+      interval: 30s

@@ -1,0 +1,62 @@
+# Zero-trust baseline: deny everything, then allow only required flows.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: api}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{port: 8000}]  # from ingress controller + Prometheus
+  egress:
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/component: redis}}}]
+      ports: [{port: 6379}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: worker
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: worker}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{port: 9000}]  # Prometheus scrape
+  egress:
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/component: redis}}}]
+      ports: [{port: 6379}]
+    # LLM server (in-cluster Ollama/vLLM in namespace "llm")
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: llm}}}]
+    # Allow-listed HTTPS for tools / hosted LLM APIs. Tighten with an egress gateway in prod.
+    - ports: [{protocol: TCP, port: 443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: redis}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/component: api}}
+        - podSelector: {matchLabels: {app.kubernetes.io/component: worker}}
+      ports: [{port: 6379}]

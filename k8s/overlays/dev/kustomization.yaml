@@ -1,0 +1,39 @@
+# Local k3d: 1 replica each, locally built image, mock LLM (no GPU needed).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../../base]
+images:
+  - name: agentflow
+    newName: agentflow
+    newTag: dev
+configMapGenerator:
+  - name: agentflow-config
+    behavior: merge
+    literals:
+      - AGENT_LLM_PROVIDER=mock
+      - AGENT_LOG_LEVEL=DEBUG
+patches:
+  - target: {kind: Deployment}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+  - target: {kind: HorizontalPodAutoscaler, name: agentflow-api}
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+  - target: {kind: PodDisruptionBudget, name: agentflow-api}
+    patch: |-
+      - op: replace
+        path: /spec/minAvailable
+        value: 0
+  # k3d ships Traefik, not ingress-nginx
+  - target: {kind: Ingress, name: agentflow}
+    patch: |-
+      - op: add
+        path: /spec/ingressClassName
+        value: traefik

@@ -1,0 +1,25 @@
+# Scale workers on Redis Stream consumer-group lag (pending + undelivered),
+# which is the actual measure of "work waiting", unlike CPU.
+# Requires KEDA: https://keda.sh  (helm install keda kedacore/keda -n keda --create-namespace)
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: agentflow-worker
+spec:
+  scaleTargetRef:
+    name: agentflow-worker
+  minReplicaCount: 1
+  maxReplicaCount: 20
+  cooldownPeriod: 300
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    - type: redis-streams
+      metadata:
+        address: agentflow-redis.agentflow.svc.cluster.local:6379
+        stream: agent:runs
+        consumerGroup: workers
+        lagCount: "8"   # ~= AGENT_WORKER_CONCURRENCY: one pod per 8 waiting runs

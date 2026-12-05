@@ -1,0 +1,36 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: agentflow
+spec:
+  groups:
+    - name: agentflow.rules
+      rules:
+        - alert: AgentRunFailureRateHigh
+          expr: |
+            sum(rate(agent_runs_finished_total{status="failed"}[10m]))
+              / clamp_min(sum(rate(agent_runs_finished_total[10m])), 1e-9) > 0.1
+          for: 10m
+          labels: {severity: page}
+          annotations:
+            summary: ">10% of agent runs failing"
+            runbook: docs/OPERATIONS.md#high-failure-rate
+        - alert: AgentDeadLetters
+          expr: increase(agent_jobs_dead_lettered_total[15m]) > 0
+          labels: {severity: ticket}
+          annotations:
+            summary: "Jobs are being dead-lettered"
+            runbook: docs/OPERATIONS.md#dead-letter-queue
+        - alert: AgentLLMLatencyHigh
+          expr: histogram_quantile(0.95, sum by (le) (rate(agent_llm_latency_seconds_bucket[5m]))) > 30
+          for: 10m
+          labels: {severity: ticket}
+          annotations:
+            summary: "p95 LLM latency > 30s"
+            runbook: docs/OPERATIONS.md#slow-llm
+        - alert: AgentRedeliveriesSpiking
+          expr: increase(agent_job_redeliveries_total[10m]) > 5
+          labels: {severity: ticket}
+          annotations:
+            summary: "Workers are dying mid-run (OOM? eviction?)"
+            runbook: docs/OPERATIONS.md#redeliveries

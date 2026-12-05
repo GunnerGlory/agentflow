@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentflow-worker
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app.kubernetes.io/component: worker}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/component: worker}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9000"
+    spec:
+      serviceAccountName: agentflow
+      # Must exceed AGENT_SHUTDOWN_GRACE_S so in-flight runs can drain.
+      # Runs that don't finish are un-ACKed and resume on another pod.
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/component: worker}
+      containers:
+        - name: worker
+          image: agentflow:latest
+          command: ["python", "-m", "app.worker"]
+          ports: [{containerPort: 9000, name: metrics}]
+          envFrom:
+            - configMapRef: {name: agentflow-config}
+            - secretRef: {name: agentflow-secrets}
+          # The poll loop touches this file every iteration; if the loop hangs
+          # (deadlock, stuck event loop) the file goes stale and k8s restarts us.
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/worker-alive) )) -lt 60"]
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          readinessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 200m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agentflow-worker-metrics
+spec:
+  selector: {app.kubernetes.io/component: worker}
+  ports: [{name: metrics, port: 9000, targetPort: metrics}]

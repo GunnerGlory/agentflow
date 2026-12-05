@@ -1,0 +1,57 @@
+# Production: pinned image digest/tag, real LLM, KEDA queue-based worker
+# autoscaling, Prometheus Operator scraping, TLS ingress.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - keda-scaledobject.yaml
+  - servicemonitor.yaml
+  - prometheusrule.yaml
+images:
+  - name: agentflow
+    newName: registry.example.com/agentflow
+    newTag: "1.0.0"   # in CI: pin by digest, e.g. digest: sha256:...
+configMapGenerator:
+  - name: agentflow-config
+    behavior: merge
+    literals:
+      - AGENT_LLM_PROVIDER=openai
+      - AGENT_LLM_BASE_URL=http://vllm.llm.svc.cluster.local:8000/v1
+      - AGENT_LLM_MODEL=Qwen/Qwen3-32B
+      - AGENT_WORKER_CONCURRENCY=8
+patches:
+  # KEDA owns worker scaling in prod -> remove the CPU HPA for workers.
+  - target: {kind: HorizontalPodAutoscaler, name: agentflow-worker}
+    patch: |-
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: agentflow-worker
+  - target: {kind: Deployment, name: agentflow-api}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 512Mi}}
+  - target: {kind: Deployment, name: agentflow-worker}
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 500m, memory: 512Mi}, limits: {memory: 1Gi}}
+  - target: {kind: Ingress, name: agentflow}
+    patch: |-
+      - op: add
+        path: /spec/ingressClassName
+        value: nginx
+      - op: add
+        path: /metadata/annotations/cert-manager.io~1cluster-issuer
+        value: letsencrypt-prod
+      - op: add
+        path: /spec/tls
+        value: [{hosts: [agents.example.com], secretName: agentflow-tls}]
+      - op: add
+        path: /spec/rules/0/host
+        value: agents.example.com

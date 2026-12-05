@@ -1,0 +1,28 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: agentflow-api
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: agentflow-api}
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}
+---
+# CPU is a weak signal for LLM-bound workers (they mostly wait on I/O).
+# Prod overlay replaces this with a KEDA ScaledObject on queue lag.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: agentflow-worker
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: agentflow-worker}
+  minReplicas: 1
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 60}}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300  # avoid killing workers mid-run on short dips
